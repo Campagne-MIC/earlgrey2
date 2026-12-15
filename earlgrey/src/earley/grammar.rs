@@ -33,13 +33,9 @@ impl Symbol {
 // Hashable Symbols allow storing them in containers (eg: HashMap)
 impl hash::Hash for Symbol {
     fn hash<H: hash::Hasher>(&self, state: &mut H) {
-        match self {
-            Symbol::Term(name, matcher) => {
-                name.hash(state);
-                (matcher as *const dyn Fn(&str) -> bool).hash(state);
-            }
-            Symbol::NonTerm(name) => name.hash(state),
-        }
+        // A terminal's matcher identity distinguishes equal-name terminals for
+        // equality. Hash just the name so moving a terminal cannot change its hash.
+        self.name().hash(state);
     }
 }
 
@@ -47,11 +43,7 @@ impl PartialEq for Symbol {
     fn eq(&self, other: &Symbol) -> bool {
         match (self, other) {
             (Symbol::Term(s, m1), Symbol::Term(o, m2)) => {
-                s == o
-                    && std::ptr::addr_eq(
-                        &m1 as *const dyn Fn(&str) -> bool,
-                        &m2 as *const dyn Fn(&str) -> bool,
-                    )
+                s == o && std::ptr::addr_eq(m1 as *const _, m2 as *const _)
             }
             (Symbol::NonTerm(s), Symbol::NonTerm(o)) => s == o,
             _ => false,
@@ -281,6 +273,35 @@ mod tests {
         m.insert(Symbol::NonTerm("X".to_string()));
         m.insert(Symbol::Term("X".to_string(), Box::new(|_| true)));
         assert_eq!(m.len(), 2);
+    }
+
+    #[test]
+    fn terminal_matcher_identity_is_reflexive_and_hashable() {
+        let terminal = |expected: &'static str| {
+            Symbol::Term("token".to_string(), Box::new(move |text| text == expected))
+        };
+        let first = terminal("first");
+        let second = terminal("second");
+
+        assert_eq!(&first, &first);
+        assert_ne!(&first, &second);
+
+        let mut terminals = HashSet::new();
+        terminals.insert(&first);
+        assert!(terminals.contains(&first));
+        assert!(!terminals.contains(&second));
+        terminals.insert(&second);
+        assert_eq!(terminals.len(), 2);
+
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let hash = |symbol: &Symbol| {
+            let mut hasher = DefaultHasher::new();
+            symbol.hash(&mut hasher);
+            hasher.finish()
+        };
+        let before_move = hash(&first);
+        let moved = Box::new(first);
+        assert_eq!(before_move, hash(&moved));
     }
 
     #[test]
